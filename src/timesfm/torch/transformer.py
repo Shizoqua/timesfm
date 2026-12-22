@@ -108,7 +108,9 @@ class RotaryPositionalEmbedding(nn.Module):
     first_half, second_half = torch.chunk(inputs, 2, dim=-1)
     first_part = first_half * cos - second_half * sin
     second_part = second_half * cos + first_half * sin
-    return torch.cat([first_part, second_part], dim=-1)
+    # Compute the angles in float32, but keep the input dtype so that Q and K
+    # match V in the attention kernel.
+    return torch.cat([first_part, second_part], dim=-1).to(inputs.dtype)
 
 
 def _dot_product_attention(

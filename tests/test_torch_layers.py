@@ -27,6 +27,8 @@ import pytest
 from timesfm.configs import RandomFourierFeaturesConfig, ResidualBlockConfig
 from timesfm.torch.dense import RandomFourierFeatures, ResidualBlock
 from timesfm.torch.normalization import RMSNorm
+from timesfm.torch import transformer
+from timesfm.torch.util import DecodeCache
 
 
 # ---------------------------------------------------------------------------
@@ -260,3 +262,46 @@ class TestRandomFourierFeatures:
     x = torch.randn(2, 5, 8)
     out = layer(x)
     assert out.shape == (2, 5, 16)
+
+
+# ---------------------------------------------------------------------------
+# MultiHeadAttention
+# ---------------------------------------------------------------------------
+
+
+class TestMultiHeadAttentionDtypes:
+  """Attention must run in the dtype of its weights and inputs."""
+
+  @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+  @pytest.mark.parametrize("use_cache", [False, True])
+  @pytest.mark.parametrize(
+    "attention_fn",
+    [transformer._torch_dot_product_attention, transformer._dot_product_attention],
+  )
+  def test_low_precision_matches_float32(self, dtype, use_cache, attention_fn):
+    torch.manual_seed(0)
+    layer = transformer.MultiHeadAttention(
+      num_heads=4, in_features=32, attention_fn=attention_fn
+    )
+    # The scales start at zero, which would make the attention uniform.
+    torch.nn.init.ones_(layer.query_ln.scale)
+    torch.nn.init.ones_(layer.key_ln.scale)
+    x = torch.randn(2, 5, 32)
+
+    def run(dtype):
+      cache = None
+      if use_cache:
+        cache = DecodeCache(
+          next_index=torch.zeros(2, dtype=torch.int32),
+          num_masked=torch.zeros(2, dtype=torch.int32),
+          key=torch.zeros(2, 5, 4, 8, dtype=dtype),
+          value=torch.zeros(2, 5, 4, 8, dtype=dtype),
+        )
+      with torch.no_grad():
+        return layer.to(dtype)(x.to(dtype), decode_cache=cache)[0]
+
+    expected = run(torch.float32)
+    output = run(dtype)
+
+    assert output.dtype == dtype
+    torch.testing.assert_close(output.float(), expected, atol=0.05, rtol=0.0)
