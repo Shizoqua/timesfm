@@ -87,3 +87,31 @@ class TestTimesFMPlusXReg:
   def test_all_contexts_within_one_patch(self, tfm):
     with pytest.raises(ValueError, match="input patch length"):
       _forecast(tfm, [20])
+
+
+@pytest.mark.parametrize("xreg_mode", ["xreg + timesfm", "timesfm + xreg"])
+def test_nan_covariates_are_interpolated(tfm, xreg_mode):
+  rng = np.random.default_rng(0)
+  inputs = [rng.normal(size=100) + 10.0 for _ in range(2)]
+  covariates = [rng.normal(size=100 + _HORIZON) for _ in range(2)]
+  # One gap in the context and one in the horizon of the second series.
+  gaps = [60, 105]
+  filled = covariates[1].copy()
+  filled[gaps] = [covariates[1][[i - 1, i + 1]].mean() for i in gaps]
+  covariates[1][gaps] = np.nan
+
+  def forecast(second_covariate):
+    return tfm.forecast_with_covariates(
+        inputs,
+        dynamic_numerical_covariates={"x": [covariates[0], second_covariate]},
+        xreg_mode=xreg_mode,
+    )
+
+  point, quantile = forecast(covariates[1])
+  expected_point, expected_quantile = forecast(filled)
+
+  assert np.isfinite(point).all()
+  np.testing.assert_allclose(point, expected_point, rtol=1e-6)
+  np.testing.assert_allclose(quantile, expected_quantile, rtol=1e-6)
+  # The covariates passed by the caller are left as they are.
+  assert np.isnan(covariates[1][gaps]).all()

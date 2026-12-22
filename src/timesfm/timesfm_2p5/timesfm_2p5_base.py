@@ -302,6 +302,14 @@ class TimesFM_2p5:
         f" the input patch length ({self.model.p}) to fit the covariates on."
       )
 
+    # Fill NaNs in the numerical covariates as `forecast` does for the inputs.
+    # The linear fit is shared, so one NaN would spread to the whole batch.
+    if dynamic_numerical_covariates:
+      dynamic_numerical_covariates = {
+        name: [linear_interpolation(np.array(v, dtype=float)) for v in values]
+        for name, values in dynamic_numerical_covariates.items()
+      }
+
     # Prepare the covariates into train and test.
     train_dynamic_numerical_covariates = collections.defaultdict(list)
     test_dynamic_numerical_covariates = collections.defaultdict(list)
